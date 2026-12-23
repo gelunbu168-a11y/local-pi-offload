@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Stateful specialist runner with isolated session history, prompt, memory, and optional skills.
+# Usage:
+#   pi-role <role_name> [--new] [--qwen] [--tools <list>|--no-tools] "<prompt>"
+# Role directory: ~/.gemini/config/plugins/local-pi-offload/roles/<role_name>/
+#   prompt.md  (required persona & rules)
+#   memory.md  (optional concise persistent memory)
+#   skills/    (optional per-role SKILL.md dirs mounted via --skill)
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
+
+if [[ $# -lt 2 ]]; then
+  echo "Usage: pi-role <role_name> [--new] [--qwen] [--tools <list>|--no-tools] \"<prompt>\"" >&2
+  exit 2
+fi
+
+ROLE="$1"
+shift
+ROLE_DIR="$PLUGIN_ROOT/roles/$ROLE"
+if [[ ! -d "$ROLE_DIR" || ! -f "$ROLE_DIR/prompt.md" ]]; then
+  echo "ERROR: role not found or missing prompt.md: $ROLE_DIR" >&2
+  exit 2
+fi
+
+CONTINUE=1
+MODEL="$GLIMMER_MODEL"
+BUCKET="glimmer"
+CAP="$GLIMMER_CAP"
+TOOLS_FLAG=(--tools "read,grep,find,ls")
+
+while [[ $# -gt 1 ]]; do
+  case "$1" in
+    --new) CONTINUE=0; shift ;;
+    --qwen) MODEL="$QWEN_MODEL"; BUCKET="qwen"; CAP="$QWEN_CAP"; shift ;;
+    --no-tools) TOOLS_FLAG=(--no-tools); shift ;;
+    --tools) TOOLS_FLAG=(--tools "$2"); shift 2 ;;
+    *) break ;;
+  esac
+done
+
+PROMPT="$*"
+SESS_DIR="$PI_CACHE_ROOT/sessions/$ROLE"
+mkdir -p "$SESS_DIR"
+
+CMD=(pi --provider local-gateway
+        --model "$MODEL"
+        --thinking "${PI_THINKING:-off}"
+        --session-dir "$SESS_DIR"
+        --no-context-files
+        --no-skills
+        --no-mcp
+        "${TOOLS_FLAG[@]}"
+        --append-system-prompt "$ROLE_DIR/prompt.md")
+
+if [[ -f "$ROLE_DIR/memory.md" ]]; then
+  CMD+=(--append-system-prompt "$ROLE_DIR/memory.md")
+fi
+
+if [[ -d "$ROLE_DIR/skills" ]]; then
+  for sd in "$ROLE_DIR"/skills/*; do
+    if [[ -d "$sd" && -f "$sd/SKILL.md" ]]; then
+      CMD+=(--skill "$sd")
+    fi
+  done
+fi
+
+# Reuse the newest session file in $SESS_DIR regardless of caller cwd (every Antigravity chat uses a different scratch cwd).
+if [[ "$CONTINUE" -eq 1 ]]; then
+  LATEST_SESS="$(ls -1t "$SESS_DIR"/*.jsonl 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$LATEST_SESS" ]]; then
+    CMD+=(--session "$LATEST_SESS")
+  fi
+fi
+
+CMD+=(-p "$PROMPT")
+
+if [[ "${PI_DRY_RUN:-0}" == "1" ]]; then
+  printf 'DRY_RUN:'
+  printf ' %q' "${CMD[@]}"
+  printf '\n'
+  exit 0
+fi
+
+BYTES="$(pi_str_bytes "$PROMPT")"
+START_S="$(pi_now_s)"
+SLOT="$(pi_acquire_slot "$BUCKET" "$CAP")"
+trap 'rc=$?; pi_release_slot "$SLOT"; pi_log_usage "pi-role" "$MODEL" "$BYTES" "$(pi_elapsed_s "$START_S")" "$rc"' EXIT
+pi_clean_env "${CMD[@]}"

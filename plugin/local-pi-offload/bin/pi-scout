@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Read-only scout/archaeologist using local pi + Muse-Glimmer-1.5-30B-NVFP4 (<=8 concurrent).
+# Default tools: read,grep,find,ls (physically read-only). Pass --bash only when shell read commands are required.
+# Usage: pi-scout [--bash] "<prompt>"
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
+
+TOOLS="read,grep,find,ls"
+LOG_CMD="pi-scout"
+if [[ "${1:-}" == "--bash" ]]; then
+  TOOLS="read,bash,grep,find,ls"
+  LOG_CMD="pi-scout --bash"
+  shift
+fi
+
+if [[ $# -lt 1 ]]; then
+  echo "Usage: pi-scout [--bash] \"<prompt>\"" >&2
+  exit 2
+fi
+PROMPT="$*"
+
+CMD=(pi --provider local-gateway
+        --model "$GLIMMER_MODEL"
+        --thinking off
+        --no-session
+        --no-context-files
+        --no-skills
+        --no-mcp
+        --tools "$TOOLS"
+        --append-system-prompt "$PLUGIN_ROOT/prompts/scout.md"
+        -p "$PROMPT")
+
+if [[ "${PI_DRY_RUN:-0}" == "1" ]]; then
+  printf 'DRY_RUN:'
+  printf ' %q' "${CMD[@]}"
+  printf '\n'
+  exit 0
+fi
+
+BYTES="$(pi_str_bytes "$PROMPT")"
+START_S="$(pi_now_s)"
+SLOT="$(pi_acquire_slot glimmer "$GLIMMER_CAP")"
+trap 'rc=$?; pi_release_slot "$SLOT"; pi_log_usage "$LOG_CMD" "$GLIMMER_MODEL" "$BYTES" "$(pi_elapsed_s "$START_S")" "$rc"' EXIT
+pi_clean_env "${CMD[@]}"

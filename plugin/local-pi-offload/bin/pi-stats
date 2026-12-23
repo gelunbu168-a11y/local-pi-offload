@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Read-only zero-content telemetry summary for local-pi-offload.
+
+Usage: pi-stats [--days N] [--file PATH]
+Always outputs < 10 lines. Strictly read-only (never modifies usage.jsonl).
+"""
+import argparse
+import datetime
+import json
+import math
+import os
+import sys
+from collections import defaultdict
+
+
+def parse_ts(s: str):
+    if not isinstance(s, str):
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+def p95(vals):
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    idx = max(0, min(len(s) - 1, math.ceil(0.95 * len(s)) - 1))
+    return s[idx]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Summarize local-pi-offload usage.jsonl (read-only).")
+    parser.add_argument("--days", type=int, default=7, help="Lookback window in days (0 = all, default 7).")
+    parser.add_argument(
+        "--file",
+        default=os.path.join(os.environ.get("PI_CACHE_ROOT", os.path.expanduser("~/.cache/pi-roles")), "usage.jsonl"),
+        help="Path to usage.jsonl",
+    )
+    args = parser.parse_args()
+
+    if not os.path.isfile(args.file):
+        print(f"pi-stats (last {args.days}d): no usage log at {args.file}")
+        return 0
+
+    cutoff = None
+    if args.days > 0:
+        cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=args.days)
+
+    stats = defaultdict(lambda: {"n": 0, "bytes": 0, "walls": [], "err": 0})
+    rg = {"allow": 0, "allow_le8": 0, "allow_gt8": 0, "deny": 0, "bytes_deny": 0}
+    bad_lines = 0
+
+    with open(args.file, "r", encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                bad_lines += 1
+                continue
+            if cutoff is not None:
+                dt = parse_ts(rec.get("ts", ""))
+                if dt is not None and dt < cutoff:
+                    continue
+            cmd = str(rec.get("cmd") or "unknown")
+            b = int(rec.get("bytes") or 0)
+            if cmd == "read-guard":
+                dec = rec.get("decision")
+                if dec == "deny":
+                    rg["deny"] += 1
+                    rg["bytes_deny"] += b
+                elif dec == "allow":
+                    rg["allow"] += 1
+                    if b > 8192:
+                        rg["allow_gt8"] += 1
+                    else:
+                        rg["allow_le8"] += 1
+            else:
+                st = stats[cmd]
+                st["n"] += 1
+                st["bytes"] += b
+                try:
+                    st["walls"].append(float(rec.get("wall_s") or 0.0))
+                except (TypeError, ValueError):
+                    st["walls"].append(0.0)
+                if int(rec.get("rc") or 0) != 0:
+                    st["err"] += 1
+
+    label = f"last {args.days}d" if args.days > 0 else "all"
+    extra = f", bad={bad_lines}" if bad_lines else ""
+    print(f"pi-stats ({label}{extra}):")
+    if rg["allow"] or rg["deny"]:
+        print(
+            f"  read-guard: allow={rg['allow']}(<=8KB:{rg['allow_le8']},>8KB:{rg['allow_gt8']}) "
+            f"deny={rg['deny']} gated_MB={rg['bytes_deny']/1048576:.2f}"
+        )
+    # Cap command rows so total output stays strictly < 10 lines.
+    rows = sorted(stats.items(), key=lambda kv: (-kv[1]["n"], kv[0]))
+    shown = rows[:6]
+    for cmd, st in shown:
+        avg_w = sum(st["walls"]) / len(st["walls"]) if st["walls"] else 0.0
+        p95_w = p95(st["walls"])
+        mb = st["bytes"] / 1048576
+        print(f"  {cmd}: n={st['n']} MB={mb:.2f} avg={avg_w:.2f}s p95={p95_w:.2f}s err={st['err']}")
+    if len(rows) > 6:
+        print(f"  ... +{len(rows) - 6} more cmds")
+    if not rows and not (rg["allow"] or rg["deny"]):
+        print("  (no records in window)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

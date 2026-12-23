@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Hard reasoning / cross-arbitration judge using local pi + Qwen3.8-Flash-Next (<=4 concurrent).
+# Refuses raw evidence > PI_JUDGE_MAX_BYTES (default 90000B ~ <30k tokens) so Qwen never stalls on bloat.
+# Usage: pi-judge <evidence_file> "<prompt>"
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=_common.sh
+source "$SCRIPT_DIR/_common.sh"
+
+MAX_BYTES="${PI_JUDGE_MAX_BYTES:-90000}"
+THINKING="${PI_THINKING:-off}"
+
+if [[ $# -lt 2 ]]; then
+  echo "Usage: pi-judge <evidence_file> \"<prompt>\"" >&2
+  exit 2
+fi
+
+EVIDENCE_FILE="$1"
+shift
+PROMPT="$*"
+
+if [[ ! -f "$EVIDENCE_FILE" ]]; then
+  echo "ERROR: evidence file not found: $EVIDENCE_FILE" >&2
+  exit 2
+fi
+
+SIZE="$(pi_check_size_bytes "$EVIDENCE_FILE")"
+if (( SIZE > MAX_BYTES )); then
+  echo "ERROR: evidence file too large for Qwen (${SIZE}B > ${MAX_BYTES}B). Digest it with pi-digest first." >&2
+  exit 64
+fi
+
+CMD=(pi --provider local-gateway
+        --model "$QWEN_MODEL"
+        --thinking "$THINKING"
+        --no-session
+        --no-context-files
+        --no-skills
+        --no-mcp
+        --no-tools
+        --append-system-prompt "$PLUGIN_ROOT/prompts/judge.md"
+        -p @"$EVIDENCE_FILE" "$PROMPT")
+
+if [[ "${PI_DRY_RUN:-0}" == "1" ]]; then
+  printf 'DRY_RUN:'
+  printf ' %q' "${CMD[@]}"
+  printf '\n'
+  exit 0
+fi
+
+START_S="$(pi_now_s)"
+SLOT="$(pi_acquire_slot qwen "$QWEN_CAP")"
+trap 'rc=$?; pi_release_slot "$SLOT"; pi_log_usage "pi-judge" "$QWEN_MODEL" "$SIZE" "$(pi_elapsed_s "$START_S")" "$rc"' EXIT
+pi_clean_env "${CMD[@]}"

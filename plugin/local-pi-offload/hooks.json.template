@@ -1,0 +1,16 @@
+{
+  "pi-read-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "^read_file$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__PYTHON3__ __PLUGIN_ROOT__/bin/read-guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

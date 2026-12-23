@@ -1,0 +1,4 @@
+{
+  "defaultProvider": "local-gateway",
+  "defaultModel": "Qwen3.8-Flash-Next"
+}

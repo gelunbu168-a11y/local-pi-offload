@@ -1,0 +1,33 @@
+# macOS / editor metadata
+.DS_Store
+._*
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python bytecode, envs & caches
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+node_modules/
+
+# Runtime state, logs, backups & temp files
+*.jsonl
+*.log
+*.tmp
+*.bak
+*.orig
+*.sqlite
+*.db
+sessions/
+slots/
+.cache/
+
+# Local secrets / env files (never commit)
+.env
+.env.*
+*.pem
+*.key

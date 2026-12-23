@@ -1,0 +1,19 @@
+# macOS / editor metadata
+.DS_Store
+._*
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Python bytecode, envs & caches
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+node_modules/
+
+# Runtime state, logs, backups & temp files
+*.jsonl
+*.log

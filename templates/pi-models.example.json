@@ -1,0 +1,33 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "local-gateway": {
+      "discoverModels": true,
+      "baseUrl": "http://<YOUR_GATEWAY_HOST>:3000/v1",
+      "api": "openai-completions",
+      "apiKey": "${LOCAL_GATEWAY_API_KEY}",
+      "models": [
+        {
+          "id": "Muse-Glimmer-1.5-30B-NVFP4",
+          "input": ["text"],
+          "contextWindow": 252000
+        },
+        {
+          "id": "Qwen3.8-Flash-Next",
+          "input": ["text"],
+          "contextWindow": 252000
+        }
+      ],
+      "modelOverrides": {
+        "Muse-Glimmer-1.5-30B-NVFP4": {
+          "contextWindow": 252000,
+          "input": ["text"]
+        },
+        "Qwen3.8-Flash-Next": {
+          "contextWindow": 252000,
+          "input": ["text"]
+        }
+      }
+    }
+  }
+}
